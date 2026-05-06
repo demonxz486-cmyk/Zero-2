@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Стражи Сада</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Jura:wght@400;700&display=swap');
+        body { font-family: 'Jura', sans-serif; background: #0f172a; color: #f8fafc; overflow: hidden; touch-action: none; }
+        .grid-cell { border: 1px solid rgba(74, 222, 128, 0.1); }
+        .sun-animate { animation: float 3s ease-in-out infinite; }
+        @keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-10px); } }
+        canvas { image-rendering: pixelated; touch-action: none; }
+        .ui-panel { background: rgba(15, 23, 42, 0.9); backdrop-filter: blur(10px); }
+    </style>
+</head>
+<body class="h-screen flex flex-col">
+    <!-- Меню -->
+    <div id="main-menu" class="fixed inset-0 z-50 flex flex-col items-center justify-center p-6 bg-slate-900">
+        <h1 class="text-5xl font-black text-green-500 mb-2 text-center">СТРАЖИ<br>САДА</h1>
+        <p class="text-slate-400 mb-8">Защити свой дом от зомби-апокалипсиса</p>
+        
+        <div class="space-y-4 w-full max-w-xs">
+            <button onclick="initGame('single')" class="w-full bg-green-600 hover:bg-green-500 py-4 rounded-2xl font-bold shadow-lg shadow-green-900/20 transition-all active:scale-95">ОДИНОЧНАЯ ИГРА</button>
+            <button onclick="showCoop()" class="w-full bg-blue-600 hover:bg-blue-500 py-4 rounded-2xl font-bold shadow-lg shadow-blue-900/20 transition-all active:scale-95">КООПЕРАТИВ</button>
+        </div>
+    </div>
+
+    <!-- Кооп меню -->
+    <div id="coop-menu" class="hidden fixed inset-0 z-50 flex flex-col items-center justify-center p-6 bg-slate-900">
+        <h2 class="text-2xl font-bold mb-6">СОВМЕСТНАЯ ИГРА</h2>
+        <input id="room-input" type="number" placeholder="4-ЗНАЧНЫЙ КОД" class="w-full max-w-xs bg-slate-800 border-2 border-slate-700 p-4 rounded-xl text-center text-2xl tracking-widest mb-4">
+        <div class="flex gap-2 w-full max-w-xs">
+            <button onclick="initGame('coop')" class="flex-1 bg-purple-600 py-4 rounded-xl font-bold">СОЗДАТЬ</button>
+            <button onclick="initGame('coop')" class="flex-1 bg-indigo-600 py-4 rounded-xl font-bold">ВОЙТИ</button>
+        </div>
+        <button onclick="hideCoop()" class="mt-6 text-slate-500 underline">Назад</button>
+    </div>
+
+    <!-- Игровой интерфейс -->
+    <div id="game-ui" class="hidden flex-1 flex flex-col">
+        <div class="ui-panel p-3 flex justify-between items-center border-b border-slate-800">
+            <div class="flex items-center gap-3">
+                <div class="bg-yellow-500/20 px-3 py-1 rounded-full flex items-center gap-2 border border-yellow-500/50">
+                    <span class="text-xl">☀️</span>
+                    <span id="sun-counter" class="text-xl font-bold text-yellow-400">50</span>
+                </div>
+                <div id="coop-badge" class="hidden text-[10px] bg-blue-500 px-2 rounded uppercase font-bold text-white">Co-op</div>
+            </div>
+            <div class="text-center">
+                <div class="text-[10px] text-slate-500 uppercase tracking-tighter">Волна</div>
+                <div id="wave-counter" class="font-bold">1</div>
+            </div>
+            <button onclick="location.reload()" class="text-slate-400">Выход</button>
+        </div>
+
+        <div class="relative flex-1 overflow-hidden flex items-center justify-center bg-slate-950">
+            <canvas id="gameCanvas"></canvas>
+        </div>
+
+        <div class="ui-panel p-2 flex justify-around items-center border-t border-slate-800 pb-8">
+            <div onclick="selectPlant('sunflower')" id="btn-sunflower" class="plant-btn border-2 border-yellow-500 p-1 rounded-lg w-16 h-16 flex flex-col items-center justify-center bg-slate-800">
+                <span class="text-2xl">🌻</span>
+                <span class="text-[10px] font-bold">50</span>
+            </div>
+            <div onclick="selectPlant('peashooter')" id="btn-peashooter" class="plant-btn border-2 border-transparent p-1 rounded-lg w-16 h-16 flex flex-col items-center justify-center bg-slate-800">
+                <span class="text-2xl">🔫</span>
+                <span class="text-[10px] font-bold">100</span>
+            </div>
+            <div onclick="selectPlant('shield')" id="btn-shield" class="plant-btn border-2 border-transparent p-1 rounded-lg w-16 h-16 flex flex-col items-center justify-center bg-slate-800">
+                <span class="text-2xl">🛡️</span>
+                <span class="text-[10px] font-bold">50</span>
+            </div>
+            <div onclick="selectPlant('bomb')" id="btn-bomb" class="plant-btn border-2 border-transparent p-1 rounded-lg w-16 h-16 flex flex-col items-center justify-center bg-slate-800">
+                <span class="text-2xl">💣</span>
+                <span class="text-[10px] font-bold">150</span>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const tg = window.Telegram.WebApp;
+        tg.expand();
+        tg.ready();
+
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        const ROWS = 5;
+        const COLS = 8;
+        const CELL_SIZE = Math.min(window.innerWidth / COLS, 60);
+
+        let state = {
+            sun: 100,
+            selected: 'sunflower',
+            plants: [],
+            zombies: [],
+            projectiles: [],
+            suns: [],
+            wave: 1,
+            frame: 0,
+            running: false,
+            mode: 'single'
+        };
+
+        const PLANT_TYPES = {
+            sunflower: { cost: 50, hp: 80, emoji: '🌻', color: '#fbbf24', action: 'sun' },
+            peashooter: { cost: 100, hp: 100, emoji: '🔫', color: '#4ade80', action: 'shoot' },
+            shield: { cost: 50, hp: 400, emoji: '🛡️', color: '#94a3b8', action: 'block' },
+            bomb: { cost: 150, hp: 50, emoji: '💣', color: '#f87171', action: 'explode' }
+        };
+
+        const ZOMBIE_TYPES = [
+            { name: 'обычный', hp: 100, speed: 0.3, emoji: '🧟', damage: 0.5 },
+            { name: 'быстрый', hp: 60, speed: 0.7, emoji: '🏃', damage: 0.3 },
+            { name: 'танк', hp: 250, speed: 0.2, emoji: '👮', damage: 1 },
+            { name: 'босс', hp: 1000, speed: 0.15, emoji: '👹', damage: 5 }
+        ];
+
+        function showCoop() { document.getElementById('main-menu').classList.add('hidden'); document.getElementById('coop-menu').classList.remove('hidden'); }
+        function hideCoop() { document.getElementById('coop-menu').classList.add('hidden'); document.getElementById('main-menu').classList.remove('hidden'); }
+
+        function initGame(mode) {
+            state.mode = mode;
+            if(mode === 'coop') document.getElementById('coop-badge').classList.remove('hidden');
+            document.getElementById('main-menu').classList.add('hidden');
+            document.getElementById('coop-menu').classList.add('hidden');
+            document.getElementById('game-ui').classList.remove('hidden');
+
+            canvas.width = COLS * CELL_SIZE;
+            canvas.height = ROWS * CELL_SIZE;
+            state.running = true;
+            requestAnimationFrame(gameLoop);
+        }
+
+        function selectPlant(type) {
+            state.selected = type;
+            document.querySelectorAll('.plant-btn').forEach(b => b.classList.replace('border-yellow-500', 'border-transparent'));
+            document.getElementById('btn-' + type).classList.replace('border-transparent', 'border-yellow-500');
+        }
+
+        canvas.addEventListener('click', (e) => {
+            const rect = canvas.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+
+            // Сбор солнышек
+            state.suns = state.suns.filter(s => {
+                const dist = Math.hypot(s.x - x, s.y - y);
+                if (dist < 30) {
+                    state.sun += 25;
+                    updateUI();
+                    return false;
+                }
+                return true;
+            });
+
+            // Посадка
+            const col = Math.floor(x / CELL_SIZE);
+            const row = Math.floor(y / CELL_SIZE);
+            
+            const existing = state.plants.find(p => p.row === row && p.col === col);
+            const meta = PLANT_TYPES[state.selected];
+
+            if (!existing && state.sun >= meta.cost) {
+                state.sun -= meta.cost;
+                state.plants.push({
+                    row, col, 
+                    ...meta, 
+                    x: col * CELL_SIZE + CELL_SIZE/2, 
+                    y: row * CELL_SIZE + CELL_SIZE/2,
+                    timer: 0
+                });
+                updateUI();
+                tg.HapticFeedback.impactOccurred('medium');
+            }
+        });
+
+        function updateUI() {
+            document.getElementById('sun-counter').innerText = state.sun;
+            document.getElementById('wave-counter').innerText = state.wave;
+        }
+
+        function spawnZombie() {
+            const type = state.frame % 2000 === 0 && state.frame > 0 ? ZOMBIE_TYPES[3] : ZOMBIE_TYPES[Math.floor(Math.random() * Math.min(ZOMBIE_TYPES.length - 1, state.wave))];
+            state.zombies.push({
+                ...type,
+                x: canvas.width + 20,
+                row: Math.floor(Math.random() * ROWS),
+                y: 0 // Will be set by row
+            });
+        }
+
+        function gameLoop() {
+            if (!state.running) return;
+            state.frame++;
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Сетка
+            ctx.strokeStyle = 'rgba(74, 222, 128, 0.1)';
+            for(let i=0; i<=COLS; i++) {
+                ctx.beginPath(); ctx.moveTo(i*CELL_SIZE, 0); ctx.lineTo(i*CELL_SIZE, canvas.height); ctx.stroke();
+            }
+            for(let i=0; i<=ROWS; i++) {
+                ctx.beginPath(); ctx.moveTo(0, i*CELL_SIZE); ctx.lineTo(canvas.width, i*CELL_SIZE); ctx.stroke();
+            }
+
+            // Спавн солнца с неба
+            if (state.frame % 300 === 0) {
+                state.suns.push({ x: Math.random() * canvas.width, y: -20, targetY: Math.random() * (canvas.height - 40) + 20 });
+            }
+
+            // Спавн зомби
+            if (state.frame % Math.max(100, 400 - (state.wave * 10)) === 0) {
+                spawnZombie();
+                if (state.frame % 1000 === 0) state.wave++;
+            }
+
+            // Обновление Солнц
+            state.suns.forEach((s, i) => {
+                if (s.y < s.targetY) s.y += 1;
+                ctx.font = '24px serif';
+                ctx.fillText('☀️', s.x - 12, s.y + 12);
+            });
+
+            // Обновление Растений
+            state.plants.forEach((p, i) => {
+                ctx.font = `${CELL_SIZE/2}px serif`;
+                ctx.fillText(p.emoji, p.x - CELL_SIZE/4, p.y + CELL_SIZE/4);
+                p.timer++;
+
+                if (p.action === 'sun' && p.timer % 600 === 0) {
+                    state.suns.push({ x: p.x, y: p.y, targetY: p.y + 20 });
+                }
+                if (p.action === 'shoot' && p.timer % 90 === 0) {
+                    state.projectiles.push({ x: p.x, y: p.y, row: p.row });
+                }
+                if (p.action === 'explode') {
+                    const nearZombie = state.zombies.find(z => z.row === p.row && Math.abs(z.x - p.x) < CELL_SIZE);
+                    if (nearZombie) {
+                        state.zombies = state.zombies.filter(z => !(z.row === p.row && Math.abs(z.x - p.x) < CELL_SIZE * 1.5));
+                        state.plants.splice(i, 1);
+                        tg.HapticFeedback.notificationOccurred('success');
+                    }
+                }
+            });
+
+            // Обновление Снарядов
+            state.projectiles.forEach((pr, i) => {
+                pr.x += 4;
+                ctx.fillStyle = '#4ade80';
+                ctx.beginPath(); ctx.arc(pr.x, pr.y, 4, 0, Math.PI*2); ctx.fill();
+
+                state.zombies.forEach(z => {
+                    if (z.row === pr.row && Math.abs(z.x - pr.x) < 20) {
+                        z.hp -= 20;
+                        state.projectiles.splice(i, 1);
+                    }
+                });
+            });
+            state.projectiles = state.projectiles.filter(p => p.x < canvas.width);
+
+            // Обновление Зомби
+            state.zombies.forEach((z, i) => {
+                z.y = z.row * CELL_SIZE + CELL_SIZE/2;
+                const blocker = state.plants.find(p => p.row === z.row && Math.abs(p.x - z.x) < 20);
+                
+                if (blocker) {
+                    blocker.hp -= z.damage;
+                    if (blocker.hp <= 0) state.plants = state.plants.filter(p => p !== blocker);
+                } else {
+                    z.x -= z.speed;
+                }
+
+                ctx.font = `${CELL_SIZE/2}px serif`;
+                ctx.fillText(z.emoji, z.x - CELL_SIZE/4, z.y + CELL_SIZE/4);
+
+                if (z.hp <= 0) {
+                    state.zombies.splice(i, 1);
+                    state.sun += 10; updateUI();
+                }
+
+                if (z.x < 0) {
+                    state.running = false;
+                    tg.showConfirm("Мозги съедены! Попробовать снова?", (ok) => { location.reload(); });
+                }
+            });
+
+            requestAnimationFrame(gameLoop);
+        }
+    </script>
+</body>
+</html>
